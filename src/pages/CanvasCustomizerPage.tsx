@@ -2237,6 +2237,31 @@ const generateArtwork = (prompt: string, variant: number): string => {
   return canvas.toDataURL('image/jpeg', 0.9);
 };
 
+// Shrinks a customer's uploaded photo so it can travel with the order without bloating the cart or request.
+const shrinkPhotoForOrder = (src: string): Promise<string | null> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const out = canvas.toDataURL('image/jpeg', 0.78);
+        resolve(out.length <= 850_000 ? out : null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+
 interface PanelImageState {
   imageUrl: string | null;
   uploadedImage?: {
@@ -7496,6 +7521,14 @@ export const CanvasCustomizerPage: React.FC<CanvasCustomizerPageProps> = ({ mate
     const catalogueArtReplaced = Boolean(customText) || (catalogueArt ? photosInDesign.some((url) => url !== catalogueArt) : photosInDesign.length > 0);
     const hasUserUploadedPhoto = !isReadyMadeCatalogue || catalogueArtReplaced;
     const prefillTitle = searchParams.get('prefillName');
+    const orderPhotos = hasUserUploadedPhoto
+      ? (await Promise.all(
+          photosInDesign
+            .filter((url) => url.startsWith('data:image/') && url !== catalogueArt)
+            .slice(0, 2)
+            .map(shrinkPhotoForOrder),
+        )).filter((p): p is string => Boolean(p))
+      : [];
 
     onAddToCartCustomized({
       product: {
@@ -7566,6 +7599,7 @@ export const CanvasCustomizerPage: React.FC<CanvasCustomizerPageProps> = ({ mate
           })(),
       customizationDetails: {
         previewImage,
+        uploadedPhotos: orderPhotos.length ? orderPhotos : undefined,
         sourceProductId: sourceProduct?.id,
         sourceProductSlug: sourceProduct?.slug,
         isReadyMadeCatalogue,

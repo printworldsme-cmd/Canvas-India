@@ -59,6 +59,7 @@ export interface OrderItem {
     productSlug?: string | null;
     productId?: string | null;
     previewImage?: string | null;
+    uploadedPhotos?: string[] | null;
   };
   priceSnapshot: string;
   configurationSnapshot: Record<string, unknown> | null;

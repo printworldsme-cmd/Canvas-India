@@ -460,6 +460,9 @@ export function OrderDetailClient({ id: initialId }: { id: string }) {
                   <div className="font-medium">{item.productNameSnapshot}</div>
                   {(() => {
                     const link = storeItemLink(item, catalogue);
+                    if (link.href.includes("/search?q=") && typeof item.configurationSnapshot?.productTypeId === "string") {
+                      return <span className="text-xs text-muted-foreground">Custom design (no catalogue product)</span>;
+                    }
                     return (
                       <a
                         href={link.href}
@@ -471,6 +474,22 @@ export function OrderDetailClient({ id: initialId }: { id: string }) {
                       </a>
                     );
                   })()}
+                  {(item.variantSnapshot.uploadedPhotos?.length ?? 0) > 0 && (
+                    <div className="mt-2">
+                      <div className="text-xs font-medium text-foreground/80">Customer&apos;s uploaded photo(s) - for production</div>
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {item.variantSnapshot.uploadedPhotos!.map((photo, i) => (
+                          <div key={i} className="flex flex-col items-center gap-1">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={photo} alt={`Customer photo ${i + 1}`} className="h-20 w-20 rounded-md border bg-muted object-contain" />
+                            <a href={photo} download={`${order.orderNumber}-photo-${i + 1}.jpg`} className="text-xs font-medium text-primary hover:underline">
+                              Download
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="text-sm text-muted-foreground">
                     SKU: {item.variantSnapshot.sku}
                   </div>

@@ -1998,9 +1998,13 @@ export default {
                   const itemQty = Number(item.quantity) || 1;
                   // The rendered preview of the customer's finished design travels inside customizationDetails;
                   // keep it on the variant snapshot (for the admin order page) and out of the two config snapshots.
-                  const { previewImage: rawPreview, ...custDetails } = (item.customizationDetails || {}) as Record<string, any>;
+                  const { previewImage: rawPreview, uploadedPhotos: rawPhotos, ...custDetails } = (item.customizationDetails || {}) as Record<string, any>;
                   const previewImage = typeof rawPreview === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(rawPreview) && rawPreview.length <= 600_000
                     ? rawPreview : null;
+                  // The customer's own photo(s), shrunk by the storefront; kept so production can download them.
+                  const uploadedPhotos = (Array.isArray(rawPhotos) ? rawPhotos : [])
+                    .filter((p: unknown): p is string => typeof p === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length <= 900_000)
+                    .slice(0, 3);
                   const itemSlug = typeof item.productSlug === 'string' && item.productSlug.trim() ? item.productSlug.trim() : null;
                   return {
                     productNameSnapshot: itemTitle,
@@ -2014,6 +2018,7 @@ export default {
                       ],
                       imageUrl: item.imageUrl || null,
                       previewImage,
+                      uploadedPhotos: uploadedPhotos.length ? uploadedPhotos : null,
                     },
                     priceSnapshot: itemPrice,
                     configurationSnapshot: custDetails,
