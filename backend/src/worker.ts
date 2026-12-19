@@ -1958,6 +1958,27 @@ export default {
         const tax = Number(body.tax) || 0;
         const total = Math.round((Number(body.total) || Math.max(0, subtotal - discount + shippingFee + tax)) * 100) / 100;
 
+        // Online orders: the amount charged and the total reported come from the browser, so work out what this
+        // order must cost (catalog prices re-checked, coupon re-validated, 18% GST on the discounted amount,
+        // shipping rule) and refuse it if the browser's total differs - same rule Cash on Delivery already enforces.
+        if (!isCod) {
+          const rejection = await validateOrderEligibility(prisma, items);
+          if (rejection) return jsonResponse({ message: rejection.message }, rejection.status, request);
+          const hasCoupon = typeof body.couponCode === 'string' && body.couponCode.trim();
+          if (hasCoupon && !appliedDiscountId) {
+            return jsonResponse({ message: 'This coupon could not be applied. Remove it and try again.' }, 409, request);
+          }
+          const expectedSubtotal = Math.round(items.reduce((sum: number, item: any) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 1), 0) * 100) / 100;
+          const expectedDiscount = hasCoupon ? discount : 0;
+          const expectedShipping = body.shippingMethod === 'express' ? 199 : expectedSubtotal >= 999 ? 0 : 99;
+          const expectedTaxable = Math.max(0, Math.round((expectedSubtotal - expectedDiscount) * 100) / 100);
+          const expectedTax = Math.round(expectedTaxable * 0.18);
+          const expectedTotal = Math.round((expectedTaxable + expectedTax + expectedShipping) * 100) / 100;
+          if (Math.round(total * 100) !== Math.round(expectedTotal * 100)) {
+            return jsonResponse({ message: 'The order total changed. Review your cart and try again.' }, 409, request);
+          }
+        }
+
         const minOrderSetting = await prisma.storeSetting?.findUnique({ where: { key: 'min_order_value' } }).catch(() => null);
         const minOrderValue = Number(minOrderSetting?.value) || 0;
         if (minOrderValue > 0 && subtotal < minOrderValue) {

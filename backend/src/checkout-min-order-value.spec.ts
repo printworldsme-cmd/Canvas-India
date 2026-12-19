@@ -9,6 +9,7 @@ it('rejects checkout below the configured minimum order value, allows it once me
   const prisma = {
     storeSetting: { findUnique: async () => (minOrderValue ? { key: 'min_order_value', value: minOrderValue } : null) },
     customer: { findFirst: async () => null, create: async (args: { data: Record<string, unknown> }) => ({ id: 'customer', ...args.data }) },
+    product: { findMany: async () => [{ id: 'canvas-1', basePrice: 300, storefront: {} }, { id: 'canvas-500', basePrice: 500, storefront: {} }] },
     order: { findUnique: async () => null, count: async () => 0, create },
     $transaction: async (run: (tx: unknown) => unknown) => run({ order: { create } }),
   };
@@ -18,7 +19,7 @@ it('rejects checkout below the configured minimum order value, allows it once me
     customerEmail: 'checkout@example.test',
     items: [{ productId: 'canvas-1', price: 300, quantity: 1 }],
     subtotal: 300,
-    total: 300,
+    total: 453,
     payment: { razorpayPaymentId: 'pay_test' },
   };
   const payment = { id: 'pay_test', status: 'captured', captured: true, amount_refunded: 0, currency: 'INR', order_id: 'order_test' };
@@ -36,7 +37,7 @@ it('rejects checkout below the configured minimum order value, allows it once me
   expect(belowMin.status).toBe(400);
   expect(create).not.toHaveBeenCalled();
 
-  const atMin = await place({ ...payload, items: [{ productId: 'canvas-1', price: 500, quantity: 1 }], subtotal: 500, total: 500 });
+  const atMin = await place({ ...payload, items: [{ productId: 'canvas-500', price: 500, quantity: 1 }], subtotal: 500, total: 689 });
   expect(atMin.status).toBe(201);
 
   minOrderValue = '';
