@@ -62,7 +62,7 @@ async function fetchWithRetry(path: string, init: RequestInit): Promise<Response
     try {
       const useAlternate = process.env.NODE_ENV === 'production' && attempts > 1 && attempt % 2 === 0;
       const response = await fetch(useAlternate ? alternateApiUrl(path) : buildAdminApiUrl(path), {
-        ...init, signal: init.signal ?? AbortSignal.timeout(attempts > 1 ? 8000 : 30000),
+        ...init, signal: init.signal ?? AbortSignal.timeout(path.startsWith('/orders/') ? 30000 : attempts > 1 ? 8000 : 30000),
       });
       if (!TRANSIENT_STATUSES.has(response.status) || attempt === attempts || response.status === 429) return response;
       await response.body?.cancel().catch(() => {});
