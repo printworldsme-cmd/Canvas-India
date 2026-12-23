@@ -55,3 +55,33 @@ it('requires a matching Razorpay capture or verified zero-total coupon before ma
   expect(gateway).not.toHaveBeenCalled();
   expect(create.mock.calls.length).toBe(createdBefore);
 });
+
+it('accepts express shipping (flat 199) on online orders, whether the browser sends the method or only the fee', async () => {
+  const create = vi.fn(async ({ data }) => ({ id: 'test-order', ...data }));
+  const prisma = {
+    order: { findUnique: vi.fn().mockResolvedValue(null) },
+    product: { findMany: async () => [{ id: 'p1', basePrice: 1000, storefront: {} }] },
+    customer: { findFirst: vi.fn().mockResolvedValue({ id: 'customer' }) },
+    $transaction: async (run: (tx: unknown) => unknown) => run({ order: { create } }),
+  };
+  const place = (input: unknown) => worker.fetch(new Request('https://test.invalid/api/v1/storefront/orders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), { _prisma: prisma, _services: { discounts: { validateDiscount: vi.fn(), recordRedemption: vi.fn() } }, RAZORPAY_KEY_ID: 'test', RAZORPAY_KEY_SECRET: 'test' } as never);
+  // Rs 1,000 print: 180 GST + 199 express = 1,379 (standard shipping would be free).
+  const payment = { id: 'pay_x', status: 'captured', captured: true, amount: 137900, amount_refunded: 0, currency: 'INR', order_id: 'order_x' };
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => Response.json(url.includes('/payments/')
+    ? payment : { receipt: 'CI-20261223-0001', amount_paid: 137900, currency: 'INR' })));
+  const base = {
+    items: [{ productId: 'p1', title: 'Test print', price: 1000, quantity: 1 }],
+    orderNumber: 'CI-20261223-0001', customerEmail: 'test@example.test', subtotal: 1000, tax: 180, total: 1379,
+    payment: { razorpayPaymentId: payment.id },
+  };
+
+  // Today's storefront sends only the fee.
+  expect((await place({ ...base, shippingFee: 199 })).status).toBe(201);
+  // A storefront that sends the method is accepted too.
+  prisma.order.findUnique.mockResolvedValue(null);
+  expect((await place({ ...base, orderNumber: 'CI-20261223-0001', shippingMethod: 'express', shippingFee: 199 })).status).toBe(201);
+  // Claiming express-level total without paying the express fee still fails: total must match the fee charged.
+  expect((await place({ ...base, shippingFee: 0, total: 1180 + 50 })).status).toBe(409);
+});

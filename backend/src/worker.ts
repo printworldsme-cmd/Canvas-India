@@ -1970,7 +1970,10 @@ export default {
           }
           const expectedSubtotal = Math.round(items.reduce((sum: number, item: any) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 1), 0) * 100) / 100;
           const expectedDiscount = hasCoupon ? discount : 0;
-          const expectedShipping = body.shippingMethod === 'express' ? 199 : expectedSubtotal >= 999 ? 0 : 99;
+          // Express is a flat 199. The storefront's mirror sends the fee rather than the method, so a 199 fee means
+          // express - accepting it is safe because it is never cheaper than standard shipping.
+          const isExpress = body.shippingMethod === 'express' || Number(body.shippingFee) === 199;
+          const expectedShipping = isExpress ? 199 : expectedSubtotal >= 999 ? 0 : 99;
           const expectedTaxable = Math.max(0, Math.round((expectedSubtotal - expectedDiscount) * 100) / 100);
           const expectedTax = Math.round(expectedTaxable * 0.18);
           const expectedTotal = Math.round((expectedTaxable + expectedTax + expectedShipping) * 100) / 100;
