@@ -60,6 +60,14 @@ export interface OrderItem {
     productId?: string | null;
     previewImage?: string | null;
     uploadedPhotos?: string[] | null;
+    // Server re-check of a customized item's price against the admin price lists (backend custom-price-check.ts).
+    priceCheck?: {
+      status: "ok" | "partial" | "mismatch" | "unchecked";
+      charged: number;
+      expected: number | null;
+      issues: string[];
+      unchecked: string[];
+    } | null;
   };
   priceSnapshot: string;
   configurationSnapshot: Record<string, unknown> | null;

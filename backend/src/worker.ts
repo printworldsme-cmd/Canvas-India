@@ -13,6 +13,7 @@ import { hashPassword, verifyPassword, sha256Hex } from './common/crypto/passwor
 import { randomBytes, createHmac } from 'node:crypto';
 import { WorkerShapes } from './customization/shapes/worker-shapes.js';
 import { StyleLayouts } from './customization/style-layouts.js';
+import { checkCustomItemPrices, type PriceCheckResult } from './commerce/orders/custom-price-check.js';
 import { resolveAdminRead } from './common/admin-read-routes.js';
 import { HeroImages } from './catalog/hero-images.js';
 import { HERO_IMAGE_SLOTS, isHeroImageSlot } from './catalog/hero-image-slots.js';
@@ -35,6 +36,7 @@ export interface Env {
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
+  CUSTOM_PRICE_ENFORCE?: string; // "true" = refuse Cash on Delivery orders whose customized-item price fails the check
   DELHIVERY_API_TOKEN?: string;
   DELHIVERY_PICKUP_LOCATION?: string;
   DELHIVERY_MODE?: string;
@@ -2001,6 +2003,18 @@ export default {
         }
         const isPaid = !isCod;
 
+        // Customized items: re-check the storefront's price breakdown against the admin's price lists. Advisory -
+        // the result is stored on each item and shown in the admin; a failure of the check itself never blocks.
+        let priceChecks: Array<PriceCheckResult | null> = items.map(() => null);
+        try {
+          priceChecks = await checkCustomItemPrices(prisma, items, material => new StyleLayouts(prisma).list(material));
+        } catch (err) {
+          console.warn('Customized-item price check failed to run:', err);
+        }
+        if (isCod && env.CUSTOM_PRICE_ENFORCE === 'true' && priceChecks.some(check => check?.status === 'mismatch')) {
+          return jsonResponse({ message: 'The price of a customized item changed. Remove it from your cart, add it again from the customizer and retry.' }, 409, request);
+        }
+
         const newOrder = await prisma.$transaction(async (tx) => {
           const order = await tx.order.create({
             data: {
@@ -2043,6 +2057,7 @@ export default {
                       imageUrl: item.imageUrl || null,
                       previewImage,
                       uploadedPhotos: uploadedPhotos.length ? uploadedPhotos : null,
+                      priceCheck: (priceChecks[idx] ?? null) as any,
                     },
                     priceSnapshot: itemPrice,
                     configurationSnapshot: custDetails,

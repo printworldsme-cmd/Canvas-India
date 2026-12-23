@@ -6213,6 +6213,89 @@ export const CanvasCustomizerPage: React.FC<CanvasCustomizerPageProps> = ({ mate
     quantity
   ]);
 
+  // Price breakdown sent with the cart item so the store backend can re-check the price against the admin's price
+  // lists (see backend custom-price-check.ts). Mirrors unitPrice above part by part; only options actually found in
+  // the lists in use are included, exactly as unitPrice only adds what it finds.
+  const priceCheck = useMemo(() => {
+    type Part = { k: string; id?: string; price: number; w?: number; h?: number; rate?: string; mm?: number; n?: number };
+    const parts: Part[] = [];
+    const rateKey = acrylicSizeRate ? `acrylic:${selectedThicknessId}` : 'canvas';
+    const usingCustom = isCustomSize && canUseCustomSize;
+    if (activeStyleLayout) {
+      parts.push({ k: 'layout', id: activeStyleLayout.id, price: sizePrice });
+    } else if (isWordArtProduct || isBannerProduct || isPopArtProduct || isLyricProduct) {
+      parts.push({ k: 'size_other', id: selectedProductTypeId, price: sizePrice });
+    } else {
+      const w = usingCustom ? customWidth : currentSizeOption.widthInches;
+      const h = usingCustom ? customHeight : currentSizeOption.heightInches;
+      const rate = sizeAreaRate ?? (usingCustom ? shapeAreaRates.canvas : undefined);
+      const isArea = !!(rate && w && h && Math.round(w * h * rate) === sizePrice);
+      parts.push(isArea
+        ? { k: 'size_area', w, h, rate: rateKey, price: sizePrice }
+        : { k: 'size_preset', id: usingCustom ? `custom-${customWidth}x${customHeight}` : currentSizeOption.id, price: sizePrice });
+    }
+    if (shapeApplies && !NON_RECTANGULAR_SHAPE_TYPES.has(currentShape.shapeType) && currentShape.priceAddon) {
+      parts.push({ k: 'shape', id: currentShape.id, price: currentShape.priceAddon });
+    }
+    const wrap = liveOrFallbackWrapStyles.find((w) => w.id === selectedWrapId);
+    if (wrap) parts.push({ k: 'wrap_style', id: wrap.id, price: wrap.price });
+    if (activeMaterial === 'acrylic') {
+      const t = ACRYLIC_THICKNESS_OPTIONS.find((o) => o.id === selectedThicknessId);
+      if (t && !acrylicThicknessRates[t.id]) parts.push({ k: 'acrylic_thickness', id: t.id, price: t.price });
+    } else if (thicknessTouched && CANVAS_THICKNESS_OPTIONS.some((o) => o.id === selectedThicknessId)) {
+      parts.push({ k: 'canvas_thickness', id: selectedThicknessId, mm: customThicknessMm, price: getCanvasThicknessPrice(selectedThicknessId, customThicknessMm) });
+    }
+    if (activeMaterial === 'canvas' && wrapSizeTouched) {
+      const ws = WRAP_SIZE_OPTIONS.find((o) => o.id === selectedWrapSizeId);
+      if (ws) parts.push({ k: 'wrap_size', id: ws.id, price: ws.price || 0 });
+    }
+    if (shapeApplies) {
+      if (selectedBorderWidthId in liveBorderWidthPrices) {
+        parts.push({ k: 'border_width', id: selectedBorderWidthId, price: liveBorderWidthPrices[selectedBorderWidthId] || 0 });
+      }
+      const frame = liveOrFallbackFrames.find((f) => f.id === selectedFrameId);
+      if (frame) parts.push({ k: 'frame', id: frame.id, price: frame.price });
+    }
+    if (selectedProductTypeId === 'canvas-banner') {
+      const hw = CANVAS_BANNER_HARDWARE_OPTIONS.find((o) => o.id === selectedHardwareId);
+      if (hw) parts.push({ k: 'banner_hardware', id: hw.id, price: hw.price || 0 });
+    } else if (selectedHardwareId === 'acrylic-standoffs') {
+      parts.push({ k: 'studs', n: acrylicStudQuantity, price: studsPrice(acrylicStudQuantity) });
+    } else {
+      const hw = liveOrFallbackHardware.find((o) => o.id === selectedHardwareId);
+      if (hw) parts.push({ k: 'hardware', id: hw.id, price: hw.price || 0 });
+    }
+    const display = liveOrFallbackDisplayOptions.find((d) => d.id === selectedDisplayOptionId);
+    if (display) parts.push({ k: 'display_option', id: display.id, price: display.price });
+    const lamination = liveOrFallbackLaminations.find((l) => l.id === selectedLaminationId);
+    if (lamination) parts.push({ k: 'lamination', id: lamination.id, price: lamination.price });
+    if (activeMaterial === 'acrylic') {
+      const backing = liveOrFallbackBacking.find((b) => b.id === selectedBackingId);
+      if (backing) parts.push({ k: 'backgrounds', id: backing.id, price: backing.price });
+      const finish = liveOrFallbackFinish.find((f) => f.id === selectedFinishId);
+      if (finish) parts.push({ k: 'finish', id: finish.id, price: finish.price });
+    }
+    if (selectedMaterialId === 'premium-cotton' || selectedMaterialId === 'archival-cotton') {
+      parts.push({ k: 'material_grade', id: selectedMaterialId, price: selectedMaterialId === 'premium-cotton' ? 250 : 450 });
+    }
+    // Self-check: if this breakdown does not reproduce the price shown, send none (the item is then reported as
+    // "not checked") rather than one that would raise a false alarm in the admin.
+    const sum = parts.reduce((total, part) => total + part.price, 0);
+    const unit = quantity >= MIN_BULK_QTY ? bulkUnitPriceFor(sum, quantity) : sum;
+    if (Math.round(unit * 100) !== Math.round(unitPrice * 100)) return undefined;
+    return { v: 1 as const, material: activeMaterial, quantity, parts };
+  }, [
+    acrylicSizeRate, selectedThicknessId, isCustomSize, canUseCustomSize, activeStyleLayout, sizePrice,
+    isWordArtProduct, isBannerProduct, isPopArtProduct, isLyricProduct, selectedProductTypeId, customWidth,
+    customHeight, currentSizeOption, sizeAreaRate, shapeAreaRates, shapeApplies, currentShape,
+    liveOrFallbackWrapStyles, selectedWrapId, activeMaterial, ACRYLIC_THICKNESS_OPTIONS, acrylicThicknessRates,
+    thicknessTouched, CANVAS_THICKNESS_OPTIONS, customThicknessMm, wrapSizeTouched, WRAP_SIZE_OPTIONS,
+    selectedWrapSizeId, selectedBorderWidthId, liveBorderWidthPrices, liveOrFallbackFrames, selectedFrameId,
+    selectedHardwareId, acrylicStudQuantity, liveOrFallbackHardware, liveOrFallbackDisplayOptions,
+    selectedDisplayOptionId, liveOrFallbackLaminations, selectedLaminationId, liveOrFallbackBacking,
+    selectedBackingId, liveOrFallbackFinish, selectedFinishId, selectedMaterialId, quantity, unitPrice,
+  ]);
+
   // The customizer always has *something* selected internally (size, wrap,
   // thickness, etc. default to the cheapest real option) so the live preview
   // always has valid dimensions to render — but showing that priced default
@@ -7600,6 +7683,7 @@ export const CanvasCustomizerPage: React.FC<CanvasCustomizerPageProps> = ({ mate
       customizationDetails: {
         previewImage,
         uploadedPhotos: orderPhotos.length ? orderPhotos : undefined,
+        priceCheck,
         sourceProductId: sourceProduct?.id,
         sourceProductSlug: sourceProduct?.slug,
         isReadyMadeCatalogue,

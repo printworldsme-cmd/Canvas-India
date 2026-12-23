@@ -474,6 +474,26 @@ export function OrderDetailClient({ id: initialId }: { id: string }) {
                       </a>
                     );
                   })()}
+                  {item.variantSnapshot.priceCheck?.status === "mismatch" && (
+                    <div className="mt-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
+                      <div className="font-semibold">
+                        Price check failed: charged ₹{item.variantSnapshot.priceCheck.charged}
+                        {item.variantSnapshot.priceCheck.expected != null && <> per item, price list says ₹{item.variantSnapshot.priceCheck.expected}</>}
+                      </div>
+                      <ul className="mt-1 list-disc pl-4">
+                        {item.variantSnapshot.priceCheck.issues.map((issue, i) => <li key={i}>{issue}</li>)}
+                      </ul>
+                      <div className="mt-1">Check this before production. It can also mean the admin changed a price after the customer added the item to the cart.</div>
+                    </div>
+                  )}
+                  {item.variantSnapshot.priceCheck?.status === "ok" && (
+                    <div className="mt-1 text-xs text-green-700">Price verified against the price list</div>
+                  )}
+                  {item.variantSnapshot.priceCheck?.status === "partial" && (
+                    <div className="mt-1 text-xs text-muted-foreground" title={item.variantSnapshot.priceCheck.unchecked.join(", ")}>
+                      Price verified except: {item.variantSnapshot.priceCheck.unchecked.join(", ")}
+                    </div>
+                  )}
                   {(item.variantSnapshot.uploadedPhotos?.length ?? 0) > 0 && (
                     <div className="mt-2">
                       <div className="text-xs font-medium text-foreground/80">Customer&apos;s uploaded photo(s) - for production</div>
