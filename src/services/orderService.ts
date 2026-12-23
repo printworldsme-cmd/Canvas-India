@@ -1,4 +1,5 @@
 import { buildApiUrl } from '../api/productsApi';
+import { saveOrderAccessToken } from '../api/returnsApi';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { Order, OrderItem, PaymentRecord } from '../types/auth';
 
@@ -92,6 +93,7 @@ export const orderService = {
       });
       if (response.ok) {
         const receipt = await response.json();
+        saveOrderAccessToken(receipt.orderNumber || orderNumber, receipt.accessToken);
         const now = new Date().toISOString();
         const order: Order = {
           id: receipt.id || requestId,

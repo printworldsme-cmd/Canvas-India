@@ -14,6 +14,7 @@ import { randomBytes, createHmac } from 'node:crypto';
 import { WorkerShapes } from './customization/shapes/worker-shapes.js';
 import { StyleLayouts } from './customization/style-layouts.js';
 import { checkCustomItemPrices, type PriceCheckResult } from './commerce/orders/custom-price-check.js';
+import { createOrderAccessToken, storefrontUserEmail, verifyOrderAccessToken } from './common/order-access.js';
 import { resolveAdminRead } from './common/admin-read-routes.js';
 import { HeroImages } from './catalog/hero-images.js';
 import { HERO_IMAGE_SLOTS, isHeroImageSlot } from './catalog/hero-image-slots.js';
@@ -37,6 +38,8 @@ export interface Env {
   RAZORPAY_KEY_SECRET?: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
   CUSTOM_PRICE_ENFORCE?: string; // "true" = refuse Cash on Delivery orders whose customized-item price fails the check
+  SUPABASE_URL?: string; // storefront Supabase project, to recognise signed-in customers (defaults to the live one)
+  SUPABASE_ANON_KEY?: string;
   DELHIVERY_API_TOKEN?: string;
   DELHIVERY_PICKUP_LOCATION?: string;
   DELHIVERY_MODE?: string;
@@ -1818,16 +1821,22 @@ export default {
           : (typeof body.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.id)
             ? body.id
             : crypto.randomUUID());
-        const codReceipt = (order: { id: string; orderNumber: string; total: unknown }) => ({
+        // Short receipt for the browser. accessToken (proof of ownership, needed to cancel) is only handed to the
+        // caller that placed the order - never to someone who merely knows its order number and email.
+        const codReceipt = async (order: { id: string; orderNumber: string; total: unknown; customer?: { email: string | null } | null }, withToken = true) => ({
           id: order.id, orderNumber: order.orderNumber, total: order.total,
+          ...(withToken && order.customer?.email && env.JWT_ACCESS_SECRET
+            ? { accessToken: await createOrderAccessToken(order.orderNumber, order.customer.email, env.JWT_ACCESS_SECRET) }
+            : {}),
         });
         const findCodOrder = () => prisma.order.findFirst({
           where: { id: codId, payments: { some: { provider: 'COD' } } },
-          select: { id: true, orderNumber: true, total: true },
+          select: { id: true, orderNumber: true, total: true, customer: { select: { email: true } } },
         });
         if (isCod) {
+          // Same requestId (a random id only the placing browser has): a retry of that browser's own order.
           const existing = await findCodOrder();
-          if (existing) return jsonResponse(codReceipt(existing), 200, request);
+          if (existing) return jsonResponse(await codReceipt(existing), 200, request);
 
           const hasPersonalizedItem = items.some(isPersonalizedCustomItem);
           if (hasPersonalizedItem) {
@@ -1934,8 +1943,17 @@ export default {
 
         const mirroredNumber = /^CI-\d{8}-\d{4}$/.test(String(body.orderNumber ?? '')) ? String(body.orderNumber) : null;
         if (mirroredNumber) {
-          const already = await prisma.order.findUnique({ where: { orderNumber: mirroredNumber }, include: { items: true, addresses: true, customer: true } });
-          if (already) return jsonResponse(isCod ? codReceipt(already) : already, 200, request);
+          // Already recorded (e.g. a retry). Never return the order's details here: anyone can send an order number.
+          // The access token is only returned with proof of ownership - the same payment or the same COD request.
+          const already = await prisma.order.findUnique({
+            where: { orderNumber: mirroredNumber },
+            select: { id: true, orderNumber: true, total: true, customer: { select: { email: true } }, payments: { select: { providerRef: true } } },
+          });
+          if (already) {
+            const paidRef = typeof body.payment?.razorpayPaymentId === 'string' ? body.payment.razorpayPaymentId : null;
+            const owns = (isCod && already.id === codId) || (!!paidRef && already.payments.some(p => p.providerRef === paidRef));
+            return jsonResponse(await codReceipt(already, owns), 200, request);
+          }
         }
         const orderCount = mirroredNumber || isCod ? 0 : await prisma.order.count();
         const orderNumber = mirroredNumber ?? (isCod ? `CC-COD-${codId.slice(0, 8).toUpperCase()}` : `CC${10000 + orderCount + 1}`);
@@ -2154,24 +2172,16 @@ export default {
             }
           })());
         }
-        return jsonResponse(isCod ? codReceipt(newOrder) : newOrder, 201, request);
+        return jsonResponse(await codReceipt(newOrder), 201, request);
       }
 
       if (pathname === '/api/v1/storefront/orders' && method === 'GET') {
-        const customerId = query.customerId;
-        const email = query.email ? String(query.email).trim().toLowerCase() : undefined;
-        let whereClause: any = {};
-        if (customerId) {
-          whereClause = { customerId };
-        } else if (email) {
-          const cust = await prisma.customer.findFirst({ where: { email } });
-          if (!cust) return jsonResponse([], 200, request);
-          whereClause = { customerId: cust.id };
-        } else {
-          return jsonResponse([], 200, request);
-        }
+        // Only the signed-in customer's own orders. (Previously any email or customerId in the URL returned that
+        // customer's orders, addresses and payments to anyone.)
+        const email = await storefrontUserEmail(request, env as never);
+        if (!email) return jsonResponse({ message: 'Please log in to see your orders.' }, 401, request);
         const orders = await prisma.order.findMany({
-          where: whereClause,
+          where: { customer: { email } },
           orderBy: { createdAt: 'desc' },
           include: {
             items: true,
@@ -2283,6 +2293,13 @@ export default {
         const order = await prisma.order.findFirst({ where: { orderNumber, customer: { email } } });
         if (!order) return jsonResponse(method === 'GET' ? { found: false } : { message: 'Order not found for this customer' }, method === 'GET' ? 200 : 404, request);
         if (method === 'POST') {
+          // Knowing the order number and email is not enough to cancel: the caller must be the browser that placed
+          // the order (access token) or be signed in with the order's email.
+          const owns = (env.JWT_ACCESS_SECRET && await verifyOrderAccessToken(body.accessToken, orderNumber, email, env.JWT_ACCESS_SECRET))
+            || (await storefrontUserEmail(request, env as never)) === email;
+          if (!owns) {
+            return jsonResponse({ message: 'To cancel, log in with the email used for this order, or contact us on WhatsApp and we will cancel it for you.' }, 401, request);
+          }
           await services.orders.cancelByCustomer(order.id);
           background(sendOrderEmail(prisma, env as OrderEmailEnv, order.id, 'cancelled'));
           return jsonResponse({ cancelled: true }, 200, request);
@@ -2411,6 +2428,11 @@ export default {
           }, 200, request);
         }
         if (!order) return jsonResponse({ message: 'Order not found for this customer' }, 404, request);
+        const ownsOrder = (env.JWT_ACCESS_SECRET && await verifyOrderAccessToken(body.accessToken, orderNumber, email, env.JWT_ACCESS_SECRET))
+          || (await storefrontUserEmail(request, env as never)) === email;
+        if (!ownsOrder) {
+          return jsonResponse({ message: `To request a ${isReturn ? 'return' : 'replacement'}, log in with the email used for this order, or contact us on WhatsApp.` }, 401, request);
+        }
         if (order.shippingStatus !== 'DELIVERED') {
           return jsonResponse({ message: `${isReturn ? 'Returns' : 'Replacements'} can be requested once the order has been delivered.` }, 400, request);
         }

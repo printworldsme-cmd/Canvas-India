@@ -1,5 +1,41 @@
 import { buildApiUrl } from './productsApi';
 import type { Order } from '../types/auth';
+import { supabase } from '../lib/supabase';
+
+// Proof of ownership the store backend hands to the browser that placed an order; needed to cancel it or ask for a
+// return from this device without logging in. Kept per order number.
+const ORDER_TOKENS_KEY = 'ci_order_access_tokens';
+
+export function saveOrderAccessToken(orderNumber: string | undefined, token: unknown): void {
+  if (!orderNumber || typeof token !== 'string' || !token) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(ORDER_TOKENS_KEY) ?? '{}');
+    all[orderNumber] = token;
+    localStorage.setItem(ORDER_TOKENS_KEY, JSON.stringify(all));
+  } catch {
+    // Storage full or disabled: the customer can still cancel by logging in.
+  }
+}
+
+function orderAccessToken(orderNumber: string): string | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(ORDER_TOKENS_KEY) ?? '{}')[orderNumber] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Headers proving who is asking: the signed-in customer's session, if any. */
+async function ownerHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {
+    // Not signed in.
+  }
+  return headers;
+}
 
 export interface ReturnInfo {
   found: boolean;
@@ -30,7 +66,10 @@ export async function mirrorOrderToBackend(
     if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
     try {
       const response = await sendMirror();
-      if (response.ok) return true;
+      if (response.ok) {
+        saveOrderAccessToken(order.order_number, (await response.json().catch(() => ({})))?.accessToken);
+        return true;
+      }
       if (response.status < 500) return false;
     } catch (err) {
       console.warn('Could not sync order to the store backend:', err);
@@ -88,8 +127,8 @@ export async function requestReturn(
 ): Promise<void> {
   const res = await fetch(buildApiUrl(`storefront/${kind}`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ orderNumber, email, orderItemId, reason }),
+    headers: await ownerHeaders(),
+    body: JSON.stringify({ orderNumber, email, orderItemId, reason, accessToken: orderAccessToken(orderNumber) }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -115,8 +154,8 @@ export async function getLiveOrderStatus(orderNumber: string, email: string): Pr
 export async function cancelOrder(orderNumber: string, email: string): Promise<void> {
   const res = await fetch(buildApiUrl('storefront/orders/status'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ orderNumber, email }),
+    headers: await ownerHeaders(),
+    body: JSON.stringify({ orderNumber, email, accessToken: orderAccessToken(orderNumber) }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
