@@ -15,7 +15,9 @@ import {
 
 export const OrderSuccessPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
-  const confirmedOrder = (useLocation().state as { order?: Order } | null)?.order;
+  const navState = useLocation().state as { order?: Order; pendingConfirmation?: boolean; paymentId?: string } | null;
+  const confirmedOrder = navState?.order;
+  const pending = navState?.pendingConfirmation === true;
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -52,6 +54,41 @@ export const OrderSuccessPage: React.FC = () => {
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-3xl mx-auto space-y-8">
         {/* Celebration Header Card */}
+        {pending ? (
+        <div className="bg-white rounded-2xl border border-amber-300 p-8 shadow-sm text-center">
+          <span className="inline-block px-3 py-1 bg-amber-50 text-amber-800 text-xs font-bold uppercase tracking-wider rounded-full mb-2">
+            Payment received · Confirmation pending
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-black text-[#002B49]">We are confirming your order</h1>
+          <p className="text-sm text-gray-600 mt-2 max-w-md mx-auto leading-relaxed">
+            Your payment went through, but we could not finish registering your order with our store just now.
+            Please do not pay again. Message us on WhatsApp with the details below and we will confirm your order
+            or refund you in full.
+          </p>
+          <div className="mt-6 inline-flex flex-wrap items-center justify-center gap-6 p-4 bg-gray-50 rounded-xl border border-gray-200 text-xs text-gray-700">
+            <div>
+              <span className="text-gray-400 text-[10px] uppercase font-bold block">Order Reference</span>
+              <span className="font-mono font-bold text-[#002B49] text-sm">{order?.order_number || orderId}</span>
+            </div>
+            {navState?.paymentId && (
+              <div className="border-l border-gray-300 pl-6">
+                <span className="text-gray-400 text-[10px] uppercase font-bold block">Payment ID</span>
+                <span className="font-mono font-bold text-gray-900 text-sm">{navState.paymentId}</span>
+              </div>
+            )}
+          </div>
+          <div className="mt-5">
+            <a
+              href={`https://wa.me/917893946464?text=${encodeURIComponent(`Hi, I paid for order ${order?.order_number || orderId}${navState?.paymentId ? ` (payment ${navState.paymentId})` : ''} but it is showing confirmation pending.`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center px-6 py-3 bg-green-600 text-white text-xs font-semibold rounded-xl hover:bg-green-700"
+            >
+              Message us on WhatsApp
+            </a>
+          </div>
+        </div>
+        ) : (
         <div className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm text-center">
           <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
             <CheckCircle className="w-10 h-10" />
@@ -82,6 +119,7 @@ export const OrderSuccessPage: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
 
         {/* Order Details & Summary Card */}
         {order && (

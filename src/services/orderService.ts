@@ -171,22 +171,10 @@ export const orderService = {
       console.warn('Backend COD order attempt failed, falling back to direct order creation:', err);
     }
 
-    // Direct Supabase order creation fallback (supports custom artwork, custom prints, and coupons) -
-    // only reached when the backend was unreachable or had a server error, never on an explicit rejection.
-    const directOrder = await this.createOrder({
-      ...params,
-      paymentMethod: 'COD',
-      shippingMethod: 'standard',
-      notes: params.notes ? `${params.notes} | COD` : 'Payment Method: Cash on Delivery (COD)',
-    });
-    directOrder.payment_method = 'COD';
-    try {
-      const orders: Order[] = JSON.parse(localStorage.getItem(LOCAL_STORAGE_ORDERS_KEY) ?? '[]');
-      localStorage.setItem(LOCAL_STORAGE_ORDERS_KEY, JSON.stringify([directOrder, ...orders.filter(existing => existing.id !== directOrder.id)]));
-    } catch {
-      // ignore
-    }
-    return directOrder;
+    // The store backend was unreachable or had a server error. Saving the order anywhere else (Supabase or this
+    // browser) would show the customer "Order confirmed" for an order the store never sees, so ask them to retry.
+    // Retrying is safe: the same requestId is reused and the backend dedupes on it.
+    throw new OrderRejectedError('We could not reach the store to place your order. Please check your connection and tap Place Order again.');
   },
 
   async createOrder(params: CreateOrderParams): Promise<Order> {

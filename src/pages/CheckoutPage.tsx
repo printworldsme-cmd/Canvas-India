@@ -417,7 +417,7 @@ export const CheckoutPage: React.FC = () => {
           throw new Error('The store could not confirm the coupon order. Please try again.');
         }
         clearCart();
-        navigate(`/order-success/${order.id}`);
+        navigate(`/order-success/${order.id}`, { state: { order } });
         return;
       }
 
@@ -428,6 +428,16 @@ export const CheckoutPage: React.FC = () => {
         prefillEmail: user?.email || guestEmail || 'customer@canvasindia.in',
         prefillPhone: address.phone,
         onSuccess: async (razorpayResponse) => {
+          // The money is taken at this point, so the store backend (what the admin dashboard reads) must get
+          // the order first. Only show "Order confirmed" once it has accepted it.
+          let confirmed = false;
+          try {
+            confirmed = await mirrorOrderToBackend(order, user?.email || guestEmail || null, {
+              razorpayPaymentId: razorpayResponse.razorpay_payment_id,
+            }, appliedCode);
+          } catch (mirrorErr) {
+            console.error('Error confirming order with the store:', mirrorErr);
+          }
           try {
             await orderService.recordPayment(order.id, {
               userId: user?.id || null,
@@ -438,20 +448,17 @@ export const CheckoutPage: React.FC = () => {
               razorpayPaymentId: razorpayResponse.razorpay_payment_id,
               razorpaySignature: razorpayResponse.razorpay_signature,
             });
-
-            await mirrorOrderToBackend(order, user?.email || guestEmail || null, {
-              razorpayPaymentId: razorpayResponse.razorpay_payment_id,
-            }, appliedCode);
-
-            // Clear shopping cart on confirmed transaction
-            clearCart();
-
-            // Redirect to success page
-            navigate(`/order-success/${order.id}`);
           } catch (recErr) {
-            console.error('Error finalizing payment:', recErr);
-            navigate(`/order-success/${order.id}`);
+            console.warn('Could not record payment in order history:', recErr);
           }
+          clearCart();
+          navigate(`/order-success/${order.id}`, {
+            state: {
+              order,
+              pendingConfirmation: !confirmed,
+              paymentId: razorpayResponse.razorpay_payment_id,
+            },
+          });
         },
         onFailure: async (failErr: any) => {
           setProcessing(false);

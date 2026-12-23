@@ -25,8 +25,21 @@ export async function mirrorOrderToBackend(
   if (!isCod && !payment.razorpayPaymentId && !(couponCode && Number(order.total) === 0)) {
     return false;
   }
-  try {
-    const response = await fetch(buildApiUrl('storefront/orders'), {
+  // Retried on network/server errors only. Safe to repeat: the backend dedupes on the order number.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+    try {
+      const response = await sendMirror();
+      if (response.ok) return true;
+      if (response.status < 500) return false;
+    } catch (err) {
+      console.warn('Could not sync order to the store backend:', err);
+    }
+  }
+  return false;
+
+  function sendMirror() {
+    return fetch(buildApiUrl('storefront/orders'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -56,10 +69,6 @@ export async function mirrorOrderToBackend(
           : (isCod ? { provider: 'COD', status: 'pending' } : undefined),
       }),
     });
-    return response.ok;
-  } catch (err) {
-    console.warn('Could not sync order to the store backend:', err);
-    return false;
   }
 }
 
