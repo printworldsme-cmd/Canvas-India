@@ -3,6 +3,32 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import os from 'os';
 
+// Production builds must bake a real Razorpay key id into the bundle.
+// paymentService reads import.meta.env.VITE_RAZORPAY_KEY_ID at build time; if it
+// is empty, checkout shows "Razorpay credentials are not configured." to every
+// customer. Fail the build instead of deploying a storefront that cannot take
+// payments. The key comes from .env.production (committed) or a build variable.
+function requireRazorpayKeyPlugin(): Plugin {
+  return {
+    name: 'require-razorpay-key',
+    configResolved(config) {
+      if (config.command !== 'build') return;
+      const key = String(config.env.VITE_RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      const valid =
+        (key.startsWith('rzp_live_') || key.startsWith('rzp_test_')) &&
+        !key.includes('placeholder') &&
+        !key.includes('your_');
+      if (!valid) {
+        throw new Error(
+          '\n[build stopped] VITE_RAZORPAY_KEY_ID is missing or invalid.\n' +
+            'Set it in .env.production (public key id, starts with rzp_live_ or rzp_test_)\n' +
+            'or as a build variable. Without it, checkout cannot open Razorpay.\n',
+        );
+      }
+    },
+  };
+}
+
 function uploadSessionPlugin(): Plugin {
   // In-memory store: sessionId -> { images: string[]; updatedAt: number }
   const sessions = new Map<string, { images: string[]; updatedAt: number }>();
@@ -132,7 +158,7 @@ function uploadSessionPlugin(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), uploadSessionPlugin()],
+  plugins: [react(), tailwindcss(), uploadSessionPlugin(), requireRazorpayKeyPlugin()],
   build: {
     rollupOptions: {
       output: {
