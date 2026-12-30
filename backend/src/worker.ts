@@ -2912,18 +2912,6 @@ export default {
       // -------------------------------------------------------------
       // 13. Payments: Razorpay
       // -------------------------------------------------------------
-      if (pathname === '/api/v1/payments/razorpay/config' && method === 'GET') {
-        const keyId = env.RAZORPAY_KEY_ID?.trim() || '';
-        const hasSecret = Boolean(env.RAZORPAY_KEY_SECRET?.trim());
-        const configured = Boolean(
-          hasSecret &&
-          keyId &&
-          keyId.startsWith('rzp_') &&
-          !keyId.includes('placeholder'),
-        );
-        return jsonResponse({ configured, keyId: configured ? keyId : null }, 200, request);
-      }
-
       if (pathname === '/api/v1/payments/razorpay/order' && method === 'POST') {
         const body: any = await request.json().catch(() => ({}));
         const amount = Number(body?.amount);
@@ -2971,7 +2959,6 @@ export default {
             {
               providerRef: rzpData.id,
               clientSecretOrOrderId: rzpData.id,
-              keyId,
             },
             200,
             request,

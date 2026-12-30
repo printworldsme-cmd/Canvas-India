@@ -7,7 +7,6 @@ import { buildApiUrl } from '../api/productsApi';
 import { orderService, type CreateOrderParams } from '../services/orderService';
 import { mirrorOrderToBackend } from '../api/returnsApi';
 import { paymentService } from '../services/paymentService';
-import { fetchRazorpayConfig } from '../api/razorpayApi';
 import { delhiveryService, PincodeServiceabilityResult } from '../services/delhiveryService';
 import { validateDiscountCode, DiscountValidationError } from '../api/discountsApi';
 import { fetchStoreSettings, type StoreSettings } from '../api/storeSettingsApi';
@@ -410,12 +409,6 @@ export const CheckoutPage: React.FC = () => {
         return;
       }
       await orderService.validateOrder(orderParams);
-      if (total > 0) {
-        const rzpConfig = await fetchRazorpayConfig();
-        if (rzpConfig && !rzpConfig.configured) {
-          throw new Error('Razorpay credentials are not configured.');
-        }
-      }
       const order = await orderService.createOrder(orderParams);
 
       // 2a. Fully discounted order: nothing to charge, so skip the payment gateway.

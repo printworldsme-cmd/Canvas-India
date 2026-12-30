@@ -3,40 +3,6 @@ import { buildApiUrl } from './productsApi';
 export interface CreateRazorpayOrderResponse {
   providerRef: string;
   clientSecretOrOrderId: string;
-  keyId?: string;
-}
-
-export interface RazorpayConfigResponse {
-  configured: boolean;
-  keyId: string | null;
-}
-
-export async function fetchRazorpayConfig(): Promise<RazorpayConfigResponse | null> {
-  const url = buildApiUrl('payments/razorpay/config');
-
-  if (!url) {
-    return null;
-  }
-
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const data = await response.json();
-    if (typeof data?.configured !== 'boolean') {
-      return null;
-    }
-    return {
-      configured: data.configured,
-      keyId: typeof data.keyId === 'string' ? data.keyId : null,
-    };
-  } catch {
-    return null;
-  }
 }
 
 export interface VerifyRazorpayPaymentResponse {

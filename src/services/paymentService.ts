@@ -38,25 +38,25 @@ export interface InitiatePaymentOptions {
 }
 
 export const paymentService = {
-  // Prefer the public keyId returned by POST /api/v1/payments/razorpay/order
-  // so checkout always opens with the exact merchant key pair the backend
-  // Worker used to create and verify the order. VITE_RAZORPAY_KEY_ID is only
-  // a fallback for older backend deployments that do not return keyId yet.
+  // No hardcoded fallback key here on purpose: this key must always match
+  // whatever RAZORPAY_KEY_ID/SECRET the backend Worker is configured with
+  // (order creation and payment verification happen server-side with that
+  // pair), so a mismatched or stale key baked into the bundle would create
+  // Razorpay orders under one merchant account and open checkout under a
+  // different one. Missing this env var should fail loudly (no Razorpay
+  // button) rather than silently falling back to some other live key.
   getRazorpayKey(): string {
     return ((import.meta.env.VITE_RAZORPAY_KEY_ID as string | undefined) || '').trim();
   },
 
-  isValidRazorpayKey(key?: string | null): boolean {
-    const trimmed = (key || '').trim();
-    return Boolean(
-      trimmed &&
-      trimmed.startsWith('rzp_') &&
-      !trimmed.includes('placeholder'),
-    );
-  },
-
   isRazorpayConfigured(): boolean {
-    return this.isValidRazorpayKey(this.getRazorpayKey());
+    const key = this.getRazorpayKey();
+
+    return Boolean(
+      key &&
+      key.startsWith('rzp_') &&
+      !key.includes('placeholder'),
+    );
   },
 
   async initiatePayment(
@@ -71,6 +71,13 @@ export const paymentService = {
       onFailure,
       onDismiss,
     } = options;
+
+    if (!this.isRazorpayConfigured()) {
+      onFailure(
+        new Error('Razorpay credentials are not configured.'),
+      );
+      return;
+    }
 
     const scriptLoaded = await loadRazorpayScript();
 
@@ -93,15 +100,12 @@ export const paymentService = {
         throw new Error('Invalid order amount.');
       }
 
-      const { clientSecretOrOrderId: razorpayOrderId, keyId: serverKeyId } = await createRazorpayOrder(
+      const { clientSecretOrOrderId: razorpayOrderId } = await createRazorpayOrder(
         amountInRupees, 'INR', order.order_number,
       );
       if (!razorpayOrderId) throw new Error('Could not start Razorpay checkout. Please try again.');
 
-      const razorpayKey = (serverKeyId || this.getRazorpayKey()).trim();
-      if (!this.isValidRazorpayKey(razorpayKey)) {
-        throw new Error('Razorpay credentials are not configured.');
-      }
+      const razorpayKey = this.getRazorpayKey();
 
       const rzpOptions: any = {
         key: razorpayKey,
